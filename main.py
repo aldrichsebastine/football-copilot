@@ -3,11 +3,14 @@ import json
 
 from pathlib import Path
 from collections import Counter
-#-------------------------------------------------------------------------------------------------------------
+
 from chains.report_generator import generate_report
 from chains.evaluation import evaluate_report
+from chains.structured_report import (
+    generate_structured_report,
+    save_report_json
+)
 
-#-------------------------------------------------------------------------------------------------------------
 
 BASE_URL = (
     "https://raw.githubusercontent.com/"
@@ -17,19 +20,22 @@ BASE_URL = (
 DATA_DIR = Path("data/raw")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+
 def download_json(url, filename):
     response = requests.get(url, timeout=30)
     response.raise_for_status()
+
     data = response.json()
+
     file_path = DATA_DIR / filename
+
     with open(file_path, "w", encoding="utf-8") as file:
         json.dump(data, file, indent=4)
+
     return data
 
 
-
 def get_match():
-
     competitions = download_json(
         f"{BASE_URL}/competitions.json",
         "competitions.json"
@@ -49,7 +55,7 @@ def get_match():
         "matches.json"
     )
 
-    # Select the final as our demonstration match.
+    # Find Argentina vs France in the selected tournament.
     match = next(
         item for item in matches
         if item["home_team"]["home_team_name"] == "Argentina"
@@ -67,7 +73,6 @@ def get_match():
 
 
 def extract_statistics(match):
-
     match_id = match["match_id"]
 
     events = download_json(
@@ -104,27 +109,22 @@ def extract_statistics(match):
     }
 
     for event in events:
+        event_type = (event.get("type") or {}).get("name")
+        team = (event.get("team") or {}).get("name")
+        possession_team = (
+            (event.get("possession_team") or {}).get("name")
+        )
 
-        event_type = event.get("type", {}).get("name")
-
-        team = event.get("team", {}).get("name")
-
-        possession_team = event.get(
-            "possession_team", {}
-        ).get("name")
-
-        # Count shots and xG
+        # Count shots and add their expected goals (xG).
         if event_type == "Shot" and team in stats:
-
             stats[team]["shots"] += 1
 
             shot_data = event.get("shot") or {}
-
             xg = shot_data.get("statsbomb_xg") or 0
 
             stats[team]["xg"] += xg
 
-        # Count possession-tagged on-ball events
+        # Count selected on-ball events by possession team.
         if (
             event_type in on_ball_types
             and possession_team in stats
@@ -134,16 +134,15 @@ def extract_statistics(match):
     total_events = sum(possession_counts.values())
 
     for team in stats:
-
-        stats[team]["xg"] = round(
-            stats[team]["xg"], 2
-        )
+        stats[team]["xg"] = round(stats[team]["xg"], 2)
 
         count = possession_counts[team]
 
-        stats[team]["on_ball_event_share"] = round(
-            count / total_events * 100, 1
-        ) if total_events else 0
+        stats[team]["on_ball_event_share"] = (
+            round(count / total_events * 100, 1)
+            if total_events
+            else 0
+        )
 
         stats[team]["on_ball_events"] = count
 
@@ -151,27 +150,39 @@ def extract_statistics(match):
 
 
 def main():
-
     print("=" * 55)
     print("       FOOTBALL ANALYTICS COPILOT")
     print("=" * 55)
 
     match = get_match()
-
     stats = extract_statistics(match)
 
     home = match["home_team"]["home_team_name"]
-
     away = match["away_team"]["away_team_name"]
 
     print("\nAVAILABLE REPORT TYPES")
-
     print("1. Journalist Report")
     print("2. Tactical Analyst Report")
     print("3. Match Commentary")
+    print("4. Structured JSON Report")
 
-    choice = input("\nSelect report type: ")
+    choice = input("\nSelect report type: ").strip()
 
+    # Structured report option.
+    if choice == "4":
+        report = generate_structured_report(
+            home,
+            away,
+            stats
+        )
+
+        print("\nStructured JSON Report:")
+        print(report.model_dump_json(indent=4))
+
+        save_report_json(report)
+        return
+
+    # Text report options.
     report_options = {
         "1": "journalist",
         "2": "tactical",
@@ -194,10 +205,9 @@ def main():
     )
 
     evaluate_report(report)
+
     print("\n" + "=" * 55)
-
     print(report)
-
     print("=" * 55)
 
 

@@ -1,0 +1,21 @@
+{
+    "match_summary": "Argentina and France played a high-scoring match that ended in a draw, with both teams scoring 3 goals apiece.",
+    "home_team": "Argentina",
+    "away_team": "France",
+    "home_stats": {
+        "goals": 3,
+        "shots": 10,
+        "xg": 2.5
+    },
+    "away_stats": {
+        "goals": 3,
+        "shots": 8,
+        "xg": 1.8
+    },
+    "key_insights": [
+        "Argentina generated a higher expected goals (xG) value of 2.5 compared to France's 1.8.",
+        "Both teams were highly efficient, each converting their goals despite limited total shots (10 for Argentina and 8 for France).",
+        "Argentina outshot France slightly 10 to 8."
+    ],
+    "conclusion": "The match ended in a 3-3 draw, with Argentina showing a stronger attacking quality based on their higher xG and shot count, though France matched them effectively in goal conversion."
+}
