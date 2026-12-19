@@ -10,7 +10,9 @@ from chains.structured_report import (
     generate_structured_report,
     save_report_json
 )
-
+from chains.statistics_validator import (
+    validate_match_statistics
+)
 
 BASE_URL = (
     "https://raw.githubusercontent.com/"
@@ -159,6 +161,24 @@ def main():
 
     home = match["home_team"]["home_team_name"]
     away = match["away_team"]["away_team_name"]
+
+    # FIX: Map team names to the validator's expected keys.
+    validation = validate_match_statistics({
+        side: stats[team]
+        for side, team in (("home", home), ("away", away))
+        if team in stats
+    })
+
+    # Stop if statistics are invalid.
+    if not validation["valid"]:
+        print("Statistics validation failed:")
+
+        for error in validation["errors"]:
+            print(error)
+
+        return
+
+    print("Statistics successfully validated!")
 
     print("\nAVAILABLE REPORT TYPES")
     print("1. Journalist Report")
