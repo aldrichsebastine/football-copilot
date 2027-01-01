@@ -2,11 +2,17 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 
-from main import get_match, extract_statistics
+from main import extract_statistics
 
 from chains.report_generator import generate_report
 from chains.structured_report import generate_structured_report
 from chains.statistics_validator import validate_match_statistics
+
+from chains.data_loader import (
+    get_competitions,
+    get_seasons,
+    get_matches
+)
 
 
 # --------------------------------------------------
@@ -15,7 +21,7 @@ from chains.statistics_validator import validate_match_statistics
 
 st.set_page_config(
     page_title="Football Analytics Copilot",
-    page_icon="⚽",
+    page_icon="assets/fbclogo.png.png",
     layout="wide"
 )
 
@@ -25,23 +31,42 @@ st.set_page_config(
 # --------------------------------------------------
 
 @st.cache_data(ttl=3600)
-def load_match_data():
-    match = get_match()
-    stats = extract_statistics(match)
+def load_competitions():
+    return get_competitions()
 
-    return match, stats
+
+@st.cache_data(ttl=3600)
+def load_seasons(competition_id):
+    return get_seasons(competition_id)
+
+
+@st.cache_data(ttl=3600)
+def load_matches(competition_id, season_id):
+    return get_matches(competition_id, season_id)
+
+
+@st.cache_data(ttl=3600)
+def load_selected_match_stats(match):
+    # extract_statistics uses this match's ID to load its event data.
+    return extract_statistics(match)
 
 
 # --------------------------------------------------
 # HEADER
 # --------------------------------------------------
 
-st.title("⚽ Football Analytics Copilot")
-
-st.write(
-    "Your AI-powered football match analysis assistant."
+col_logo, col_title = st.columns(
+    [2, 8],
+    vertical_alignment="center"
 )
 
+with col_logo:
+    st.image("assets/fbclogo.png.png", width=100)
+
+with col_title:
+    st.title("Football Analytics Copilot")
+
+st.write("Your AI-powered football match analysis assistant.")
 st.divider()
 
 
@@ -51,11 +76,9 @@ st.divider()
 
 st.sidebar.title("Navigation")
 
-
 if st.sidebar.button("Clear Cache"):
     st.cache_data.clear()
     st.sidebar.success("Cache cleared!")
-
 
 page = st.sidebar.radio(
     "Select a section",
@@ -68,13 +91,10 @@ page = st.sidebar.radio(
 # --------------------------------------------------
 
 if page == "Dashboard":
-
     st.header("Dashboard")
-
     st.write("Welcome to Football Analytics Copilot!")
 
     col1, col2, col3 = st.columns(3)
-
     col1.metric("AI Engine", "Gemini")
     col2.metric("Data Source", "StatsBomb")
     col3.metric("Project Status", "Development")
@@ -89,15 +109,102 @@ if page == "Dashboard":
 # --------------------------------------------------
 
 elif page == "Match Analysis":
-
     st.header("Match Analysis")
+    st.write("Select a competition, season and match.")
 
-    st.write(
-        "Analyse Argentina vs France from the 2022 FIFA World Cup."
+    # Load competitions.
+    try:
+        competitions = load_competitions()
+    except Exception as e:
+        st.error(f"Could not load competitions: {e}")
+        st.stop()
+
+    if not competitions:
+        st.warning("No competitions were returned by StatsBomb.")
+        st.stop()
+
+    competition_names = sorted({
+        item["competition_name"]
+        for item in competitions
+    })
+
+    selected_competition = st.selectbox(
+        "Select Competition",
+        competition_names
     )
 
+    competition_id = next(
+        item["competition_id"]
+        for item in competitions
+        if item["competition_name"] == selected_competition
+    )
+
+    # Load seasons for the selected competition.
+    try:
+        seasons = load_seasons(competition_id)
+    except Exception as e:
+        st.error(f"Could not load seasons: {e}")
+        st.stop()
+
+    if not seasons:
+        st.warning("No seasons were found for this competition.")
+        st.stop()
+
+    season_names = [
+        item["season_name"]
+        for item in seasons
+    ]
+
+    selected_season = st.selectbox(
+        "Select Season",
+        season_names
+    )
+
+    season_id = next(
+        item["season_id"]
+        for item in seasons
+        if item["season_name"] == selected_season
+    )
+
+    # Load matches for the selected competition and season.
+    try:
+        matches = load_matches(competition_id, season_id)
+    except Exception as e:
+        st.error(f"Could not load matches: {e}")
+        st.stop()
+
+    if not matches:
+        st.warning("No matches were found for this competition and season.")
+        st.stop()
+
+    # Include date and match ID so repeat fixtures stay distinct.
+    match_options = {}
+
+    for match in matches:
+        home = match["home_team"]["home_team_name"]
+        away = match["away_team"]["away_team_name"]
+        match_date = match.get("match_date", "Unknown date")
+        match_id = match["match_id"]
+
+        match_label = (
+            f"{match_date} | {home} vs {away} | ID {match_id}"
+        )
+        match_options[match_label] = match
+
+    selected_match_label = st.selectbox(
+        "Select Match",
+        list(match_options.keys())
+    )
+
+    selected_match = match_options[selected_match_label]
+    home = selected_match["home_team"]["home_team_name"]
+    away = selected_match["away_team"]["away_team_name"]
+
+    st.info(f"Selected Match: {home} vs {away}")
+    st.write(f"Date: {selected_match.get('match_date', 'Unknown')}")
+
     report_type = st.selectbox(
-        "Choose report type",
+        "Choose Report Type",
         [
             "Journalist Report",
             "Tactical Analyst Report",
@@ -107,40 +214,23 @@ elif page == "Match Analysis":
     )
 
     if st.button("Generate Analysis", type="primary"):
-
         try:
-
-            # ------------------------------------------
-            # STEP 1: LOAD MATCH DATA
-            # ------------------------------------------
-
-            with st.spinner("Loading match data..."):
-
-                match, stats = load_match_data()
+            with st.spinner("Loading selected match data..."):
+                match = selected_match
+                stats = load_selected_match_stats(match)
 
             home = match["home_team"]["home_team_name"]
             away = match["away_team"]["away_team_name"]
 
-
-            # ------------------------------------------
-            # STEP 2: VALIDATE STATISTICS
-            # ------------------------------------------
-
+            # Validate the calculated statistics.
             validation_data = {
-                side: stats[team]
-                for side, team in (
-                    ("home", home),
-                    ("away", away)
-                )
-                if team in stats
+                "home": stats[home],
+                "away": stats[away]
             }
 
-            validation = validate_match_statistics(
-                validation_data
-            )
+            validation = validate_match_statistics(validation_data)
 
             if not validation["valid"]:
-
                 st.error("Statistics validation failed.")
 
                 for error in validation["errors"]:
@@ -148,29 +238,15 @@ elif page == "Match Analysis":
 
                 st.stop()
 
-            st.success(
-                "Statistics successfully validated!"
-            )
+            st.success("Statistics successfully validated!")
 
-
-            # ------------------------------------------
-            # STEP 3: DISPLAY MATCH INFORMATION
-            # ------------------------------------------
-
+            # Match score.
             st.subheader(f"{home} vs {away}")
 
             score_col1, score_col2, score_col3 = st.columns(3)
 
-            score_col1.metric(
-                home,
-                match["home_score"]
-            )
-
-            score_col2.metric(
-                away,
-                match["away_score"]
-            )
-
+            score_col1.metric(home, match["home_score"])
+            score_col2.metric(away, match["away_score"])
             score_col3.metric(
                 "Goal Difference",
                 match["home_score"] - match["away_score"]
@@ -178,101 +254,57 @@ elif page == "Match Analysis":
 
             st.divider()
 
-
-            # ------------------------------------------
-            # STEP 4: DISPLAY STATISTICS
-            # ------------------------------------------
-
+            # Team statistics.
             st.subheader("Match Statistics")
-
             col1, col2 = st.columns(2)
 
             with col1:
-
                 st.markdown(f"### {home}")
-
-                st.metric(
-                    "Goals",
-                    stats[home]["goals"]
-                )
-
-                st.metric(
-                    "Shots",
-                    stats[home]["shots"]
-                )
-
-                st.metric(
-                    "Expected Goals (xG)",
-                    stats[home]["xg"]
-                )
-
+                st.metric("Goals", stats[home]["goals"])
+                st.metric("Shots", stats[home]["shots"])
+                st.metric("Expected Goals (xG)", stats[home]["xg"])
                 st.metric(
                     "On-ball Event Share",
                     f'{stats[home]["on_ball_event_share"]}%'
                 )
 
             with col2:
-
                 st.markdown(f"### {away}")
-
-                st.metric(
-                    "Goals",
-                    stats[away]["goals"]
-                )
-
-                st.metric(
-                    "Shots",
-                    stats[away]["shots"]
-                )
-
-                st.metric(
-                    "Expected Goals (xG)",
-                    stats[away]["xg"]
-                )
-
+                st.metric("Goals", stats[away]["goals"])
+                st.metric("Shots", stats[away]["shots"])
+                st.metric("Expected Goals (xG)", stats[away]["xg"])
                 st.metric(
                     "On-ball Event Share",
                     f'{stats[away]["on_ball_event_share"]}%'
                 )
 
             st.caption(
-                "On-ball event share is a proxy based on selected "
-                "event types, not official time-based possession."
+                "On-ball event share is a proxy based on selected event "
+                "types, not official time-based possession."
             )
 
             st.divider()
 
-
-            # ------------------------------------------
-            # STEP 5: DATA VISUALIZATION
-            # ------------------------------------------
-
+            # Charts and comparison table.
             st.subheader("📊 Match Data Visualization")
 
             chart_data = pd.DataFrame({
                 "Team": [home, away],
-
                 "Goals": [
                     stats[home]["goals"],
                     stats[away]["goals"]
                 ],
-
                 "Shots": [
                     stats[home]["shots"],
                     stats[away]["shots"]
                 ],
-
                 "xG": [
                     stats[home]["xg"],
                     stats[away]["xg"]
                 ]
             })
 
-
-            # Goals comparison
-
             st.markdown("### ⚽ Goals Comparison")
-
             fig_goals = px.bar(
                 chart_data,
                 x="Team",
@@ -280,17 +312,9 @@ elif page == "Match Analysis":
                 text="Goals",
                 title="Goals Scored"
             )
-
-            st.plotly_chart(
-                fig_goals,
-                use_container_width=True
-            )
-
-
-            # Shots comparison
+            st.plotly_chart(fig_goals, use_container_width=True)
 
             st.markdown("### 🎯 Shots Comparison")
-
             fig_shots = px.bar(
                 chart_data,
                 x="Team",
@@ -298,17 +322,9 @@ elif page == "Match Analysis":
                 text="Shots",
                 title="Total Shots"
             )
-
-            st.plotly_chart(
-                fig_shots,
-                use_container_width=True
-            )
-
-
-            # Expected goals comparison
+            st.plotly_chart(fig_shots, use_container_width=True)
 
             st.markdown("### 📈 Expected Goals (xG)")
-
             fig_xg = px.bar(
                 chart_data,
                 x="Team",
@@ -316,17 +332,9 @@ elif page == "Match Analysis":
                 text="xG",
                 title="Expected Goals Comparison"
             )
-
-            st.plotly_chart(
-                fig_xg,
-                use_container_width=True
-            )
-
-
-            # Combined comparison
+            st.plotly_chart(fig_xg, use_container_width=True)
 
             st.markdown("### 📊 Complete Team Comparison")
-
             st.dataframe(
                 chart_data,
                 use_container_width=True,
@@ -335,28 +343,20 @@ elif page == "Match Analysis":
 
             st.divider()
 
-
-            # ------------------------------------------
-            # STEP 6: GENERATE AI REPORT
-            # ------------------------------------------
-
+            # Generate the selected report type.
             st.subheader("AI Match Analysis")
 
             if report_type == "Structured JSON Report":
-
                 with st.spinner(
                     "Generating structured report with Gemini..."
                 ):
-
                     report = generate_structured_report(
                         home,
                         away,
                         stats
                     )
 
-                st.json(
-                    report.model_dump()
-                )
+                st.json(report.model_dump())
 
                 st.download_button(
                     "Download JSON Report",
@@ -366,7 +366,6 @@ elif page == "Match Analysis":
                 )
 
             else:
-
                 report_options = {
                     "Journalist Report": "journalist",
                     "Tactical Analyst Report": "tactical",
@@ -375,10 +374,7 @@ elif page == "Match Analysis":
 
                 selected_type = report_options[report_type]
 
-                with st.spinner(
-                    "Gemini is analysing the match..."
-                ):
-
+                with st.spinner("Gemini is analysing the match..."):
                     report = generate_report(
                         home,
                         away,
@@ -388,16 +384,10 @@ elif page == "Match Analysis":
 
                 st.markdown(report)
 
-            st.success(
-                "Match analysis completed!"
-            )
-
+            st.success("Match analysis completed!")
 
         except Exception as e:
-
-            st.error(
-                f"An error occurred: {e}"
-            )
+            st.error(f"An error occurred while analysing the match: {e}")
 
 
 # --------------------------------------------------
@@ -405,7 +395,6 @@ elif page == "Match Analysis":
 # --------------------------------------------------
 
 elif page == "About":
-
     st.header("About This Project")
 
     st.write("""
